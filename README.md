@@ -1,95 +1,66 @@
-# Room Occupancy Estimation: Exploratory Data Analysis (INSE-6450)
+# End-to-End IoT Room Occupancy Estimation System (INSE-6450)
 
-Exploratory data analysis of the [UCI Room Occupancy Estimation](https://doi.org/10.24432/C5P605) dataset (10,129 rows × 19 columns). The dataset uses temperature, light, sound, CO₂ and PIR sensor readings to estimate how many people (0–3) are in a room.
+An end-to-end machine learning systems engineering pipeline for non-intrusive room occupancy estimation (0–3 occupants) using the [UCI Room Occupancy Estimation](https://doi.org/10.24432/C5P605) dataset (10,129 rows × 19 columns, 30-second sampling intervals).
 
-## Repository contents
+Beyond offline predictive accuracy, this repository implements the full production lifecycle: **exploratory data analysis**, **leakage-free contiguous block splitting**, **tail-weighted Poisson gradient boosting**, **edge telemetry drift & SLO monitoring**, **continual learning with experience replay**, and **human-in-the-loop (HITL) active learning**.
 
-| File | Description |
-|---|---|
-| `Occupancy_Estimation.csv` | Raw dataset |
-| `data_analysis.py` | EDA script |
-| `requirements.txt` | Python dependencies |
-| `INSE_6450_Milestone_1.pdf` | Milestone 1 report |
+---
 
-## Installation
+## Repository Structure
 
-Requires Python 3.9 or newer.
+| File / Artifact | Milestone | Description |
+|---|---|---|
+| `Occupancy_Estimation.csv` | M1–M4 | Raw multi-sensor IoT dataset (Temperature, Light, Sound, $\text{CO}_2$, PIR) |
+| `data_analysis.py` | M1 | Exploratory data analysis, outlier detection, and correlation profiling |
+| `Monitoring.ipynb` | M3 | Edge streaming batch simulator, PSI drift detector, and 4-panel dashboard |
+| `Milestone_4_CL_HITL.ipynb` | M4 | Seasonal covariate shift simulation, continual learning, and HITL active learning |
+| `requirements.txt` | All | Python package dependencies |
+| `dataset_monitoring_dashboard.png` | M3 | Operational monitoring dashboard (PSI trajectories, mean $\text{CO}_2$, p90 latency, clip flags) |
+| `m4_continual_learning_results.png` | M4 | Static vs. Continual Learning MAE and $R^2$ trajectories across `T1`–`T4` drift regimes |
+| `m4_active_learning_cycles.png` | M4 | Annotation efficiency curves comparing AL + HITL Gate against random sampling baselines |
+
+---
+
+## System Architecture & Methodology
+
+### 1. Exploratory Data Analysis (Milestone 1)
+* **Severe Class Imbalance:** Empty-room observations (`Room_Occupancy_Count = 0`) account for ~81% of the dataset, requiring tail-sensitive training objectives and evaluation slices.
+* **Spatial Multicollinearity:** Distributed temperature nodes (`S1_Temp`–`S4_Temp`, $r$ up to `0.949`) and light nodes (`S1_Light`–`S3_Light`, $r$ up to `0.842`) exhibit strong redundancy, motivating room-wide spatial aggregation.
+
+### 2. Feature Engineering & Leakage-Free Splitting (Milestone 2)
+* **Spatial Aggregation (7 Final Features):** Averages the 12 raw temperature, light, and sound channels into `T_mean`, `L_mean`, and `S_mean`, paired with `S5_CO2`, `S5_CO2_Slope`, `S6_PIR`, and `S7_PIR`.
+* **120-Block Stratified Split (`60% Train / 10% Val / 30% Test`):** Partitions chronologically sorted telemetry into 120 contiguous time blocks (`pd.qcut`) stratified by peak block occupancy (`random_state=1`). This prevents temporal autocorrelation leakage across adjacent 30-second readings while preserving rare multi-person episodes ($y \in \{2, 3\}$) in every split.
+* **Champion Model (`XGBRegressor`):**
+  * Objective: `count:poisson` with predictions clipped to $[0, 3]$
+  * Sample Weighting: `4.0×` weight on minority high-occupancy classes ($y \in \{2, 3\}$), `1.0×` otherwise
+  * Hyperparameters: `n_estimators=500`, `learning_rate=0.05`, `max_depth=5`, `early_stopping_rounds=30`, `random_state=42`
+
+### 3. Edge Operational Monitoring & Alerting (Milestone 3)
+Simulates edge-gateway telemetry ingestion across held-out evaluation batches ($\mathbf{X}_{\text{test\_shared}}$) tracking both **Data Quality** and **Model Quality** without ground-truth labels:
+* **Feature Drift Detection:** Computes Population Stability Index (PSI) with Laplace smoothing on `S5_CO2` and `T_mean` against clean training baselines (`Alert Trigger: PSI > 0.25`).
+* **Online Proxy Metrics & SLOs:** Monitors boundary saturation flags ($\hat{y} \le 0.05$ or $\hat{y} \ge 2.95$) and edge inference `p90` latency (`5.08 ms`, well within the `10.0 ms` SLO ceiling).
+
+### 4. Continual Learning & HITL Active Learning (Milestone 4)
+* **Seasonal Covariate Shift & Continual Learning:** Evaluates model resilience across four sequential regimes (`T1: Normal Baseline`, `T2: Mild Spring Drift`, `T3: Summer OOD Shift`, `T4: Winter HVAC Shift`). When `PSI >= 0.25` or `MAE > 0.20`, the model retrains on incoming drifted blocks combined with a uniform experience replay buffer (`1,500` historical training + `300` validation samples) to prevent catastrophic forgetting.
+* **Hybrid Active Learning + HITL Gating:**
+  1. **HITL Sensor-Glitch Gate:** Rejects physically corrupted sensor blocks (`S5_CO2 > 2500 ppm` or `T_mean < 5.0 °C`) before annotation.
+  2. **Uncertainty + Diversity Query:** Ranks valid blocks by half-integer decision-boundary proximity (`70%`) and $\text{CO}_2$/PIR modality conflict (`30%`), then selects diverse batch medoids via standardized $k$-Means clustering.
+  3. **Minority-Slice Safety Audit:** Evaluates slice MAE and $\pm 0.5$ accuracy specifically on $y \in \{2, 3\}$ to verify high-occupancy sensitivity after adaptation.
+
+---
+
+## Installation & Usage
+
+Requires **Python 3.9+**.
 
 ```bash
-# optional: create and activate a virtual environment
+# 1. Create and activate a virtual environment
 python -m venv venv
 venv\Scripts\activate          # Windows
 source venv/bin/activate       # macOS / Linux
 
-# install the dependencies
+# 2. Install dependencies
 pip install -r requirements.txt
-```
 
-## Running the analysis
-
-Run the script from the project folder, since it reads `Occupancy_Estimation.csv` from the current directory:
-
-```bash
+# 3. Run Milestone 1 Exploratory Data Analysis
 python data_analysis.py
-```
-
-Each plot opens in its own window, and the script pauses until you close it.
-
-## Outputs
-
-All files are saved in **the folder you run the script from**, which is normally the project folder:
-
-| Output | Content |
-|---|---|
-| `occupancy_count.jpeg` | Pie chart of the target class (`Room_Occupancy_Count` distribution) |
-| `eda_outliers.csv` | IQR lower/upper bounds, outlier count and outlier % for each numeric column |
-| `whisker_plot_standardized.jpeg` | Box-and-whisker plot of all continuous sensors after z-score scaling |
-| `correlation_heatmap.jpeg` | Pearson correlation heatmap of the sensors and `Room_Occupancy_Count` |
-
-Printed to the console only:
-- Descriptive statistics for every column
-- Start and end timestamps, total duration, typical sampling interval and largest gap
-- Features ranked by their correlation with `Room_Occupancy_Count`
-
-## Correlation findings
-
-### Correlation with the target (`Room_Occupancy_Count`, Pearson r)
-
-| Rank | Feature | r |
-|---|---|---|
-| 1 | S1_Light | 0.849 |
-| 2 | S3_Light | 0.793 |
-| 3 | S2_Light | 0.789 |
-| 4 | S1_Temp | 0.701 |
-| 5 | S7_PIR | 0.695 |
-| 6 | S2_Temp | 0.671 |
-| 7 | S5_CO2 | 0.660 |
-| 8 | S3_Temp | 0.652 |
-| 9 | S6_PIR | 0.633 |
-| 10 | S5_CO2_Slope | 0.601 |
-| 11 | S1_Sound | 0.574 |
-| 12 | S2_Sound | 0.558 |
-| 13 | S3_Sound | 0.532 |
-| 14 | S4_Temp | 0.527 |
-| 15 | S4_Sound | 0.460 |
-| 16 | S4_Light | 0.356 |
-
-Light is the strongest predictor of occupancy. S4 is the least informative node.
-
-### Strongly correlated feature pairs
-
-| Pair | r |
-|---|---|
-| S1_Temp – S3_Temp | 0.949 |
-| S3_Temp – S4_Temp | 0.885 |
-| S1_Temp – S5_CO2 | 0.867 |
-| S1_Temp – S4_Temp | 0.855 |
-| S1_Light – S2_Light | 0.842 |
-| S3_Temp – S5_CO2 | 0.821 |
-| S1_Light – S3_Light | 0.816 |
-
-The temperature sensors largely duplicate each other, and so do the light sensors. This suggests averaging each group into one room-wide feature, or dropping the redundant channels.
-
-## Reference
-
-A. P. Singh and S. Chaudhari, "Room Occupancy Estimation," *UCI Machine Learning Repository*, 2018. https://doi.org/10.24432/C5P605
