@@ -16,6 +16,7 @@ Beyond offline predictive accuracy, this repository implements the full producti
 | `Milestone_3.ipynb` | M3 | Productionization, inference latency/memory benchmarking, and deployment validation |
 | `Monitoring.ipynb` | M3 | Edge streaming batch simulator, PSI drift detector, and 4-panel operational dashboard |
 | `Milestone_4.ipynb` | M4 | Seasonal covariate shift simulation, continual learning, and HITL active learning |
+| `Milestone_4.ipynb` | M4 | Demo file for Continual and Active learning |
 | `requirements.txt` | All | Python package dependencies for local execution |
 
 ---
